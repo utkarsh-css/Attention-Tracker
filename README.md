@@ -1,7 +1,3 @@
-<<<<<<< HEAD
-# Major_Project
-This is our major project
-=======
 # Real-time User Attentiveness Detection System
 
 A comprehensive, robust, and efficient desktop application for real-time user attentiveness detection during video playback. This system continuously monitors and quantifies a user's focus and engagement by integrating multiple non-verbal cues, including face detection, eye movement, head pose, and other relevant behavioral indicators.
@@ -239,5 +235,4 @@ For issues and questions:
 
 ---
 
-**Note**: This system is designed to work without `dlib` for easier installation. All core functionality uses MediaPipe and OpenCV, providing excellent performance and reliability. 
->>>>>>> 907d1a60 (Initial commit)
+**Note**: This system is designed to work without `dlib` for easier installation. All core functionality uses MediaPipe and OpenCV, providing excellent performance and reliability.

@@ -10,6 +10,7 @@ import time
 from typing import Dict, Any, List, Optional
 import json
 import os
+from datetime import datetime
 
 from ..utils.logger import get_logger
 
@@ -40,8 +41,8 @@ class AttentivenessScorer:
         
         # Temporal smoothing for attention scores (prevents sudden jumps)
         self.attention_history = []
-        self.smoothing_window = 10  # Number of frames for smoothing
-        self.smoothing_alpha = 0.3  # Exponential smoothing factor (0-1, lower = more smoothing)
+        self.smoothing_window = 30  # Number of frames for smoothing
+        self.smoothing_alpha = 0.1  # Exponential smoothing factor (0-1, lower = more smoothing)
         
         # Attention thresholds (stricter for better accuracy)
         self.attention_thresholds = {
@@ -114,7 +115,7 @@ class AttentivenessScorer:
             if len(self.scoring_times) > 100:
                 self.scoring_times.pop(0)
             
-            return {
+            result = {
                 'attention_score': attention_score,
                 'attention_level': attention_level,
                 'confidence': confidence,
@@ -124,13 +125,15 @@ class AttentivenessScorer:
                 'session_duration': time.time() - self.session_start_time,
                 'processing_time_ms': processing_time * 1000
             }
+            result['issues'] = self.detect_attention_issues(result, pose_result)
+            return result
             
         except Exception as e:
             logger.error(f"Error calculating attention score: {e}")
             return self._get_empty_scoring_result()
     
     def _calculate_gaze_score(self, gaze_result: Dict[str, Any]) -> float:
-        """Calculate gaze-based attention score with smooth, continuous transitions."""
+        """Calculate gaze-based attention score with strict penalization for looking away."""
         gaze_direction = gaze_result.get('gaze_direction', (0.0, 0.0))
         gaze_confidence = gaze_result.get('confidence', 0.0)
         is_blinking = gaze_result.get('is_blinking', False)
@@ -138,17 +141,8 @@ class AttentivenessScorer:
         # Calculate gaze magnitude (distance from center, normalized to 0-1)
         gaze_magnitude = np.sqrt(gaze_direction[0]**2 + gaze_direction[1]**2)
         
-        # Smooth, continuous gaze scoring (no hard thresholds)
-        # Use exponential decay for natural, gradual transitions
-        # At 0.0: score = 1.0 (perfect focus)
-        # At 1.0: score approaches 0.0 (completely off-center)
-        # This creates smooth transitions without barriers
-        
-        # Exponential decay function for smooth scoring
-        # Parameters tuned for realistic attention curve
-        gaze_score = np.exp(-2.5 * gaze_magnitude)  # Smooth exponential decay
-        
-        # Ensure score is in valid range
+        # Strict quadratic decay: if magnitude hits 0.6, score becomes ~0.
+        gaze_score = 1.0 - (gaze_magnitude / 0.6)**2
         gaze_score = max(0.0, min(1.0, gaze_score))
         
         # Apply confidence weighting
@@ -156,12 +150,12 @@ class AttentivenessScorer:
         
         # Minimal penalty for blinking (natural behavior)
         if is_blinking:
-            gaze_score *= 0.95  # Reduced penalty for more realistic scoring
+            gaze_score *= 0.95
         
         return gaze_score
     
     def _calculate_pose_score(self, pose_result: Dict[str, Any]) -> float:
-        """Calculate pose-based attention score with smooth, continuous transitions."""
+        """Calculate pose-based attention score with strict posture thresholds."""
         pitch = abs(pose_result.get('pitch', 0.0))
         yaw = abs(pose_result.get('yaw', 0.0))
         roll = abs(pose_result.get('roll', 0.0))
@@ -169,21 +163,13 @@ class AttentivenessScorer:
         is_moving = pose_result.get('is_moving', False)
         
         # Calculate pose stability - use maximum angle deviation
-        max_angle = max(pitch, yaw, roll)
+        # Explicitly double the penalty for pitch since looking down is the #1 sign of phone usage
+        adjusted_pitch = pitch * 2.0
+        max_angle = max(adjusted_pitch, yaw, roll)
         
-        # Smooth, continuous pose scoring using exponential decay
-        # No hard thresholds - creates gradual transitions
-        # At 0 degrees: score = 1.0 (perfect forward-facing)
-        # At 180 degrees: score approaches 0.0 (completely turned away)
-        
-        # Normalize angle to 0-1 range (0-180 degrees)
-        normalized_angle = min(max_angle / 180.0, 1.0)
-        
-        # Exponential decay for smooth, realistic scoring
-        # Tuned to allow normal head movements (0-60 deg) while penalizing extreme turns
-        pose_score = np.exp(-2.0 * normalized_angle)  # Smooth exponential decay
-        
-        # Ensure score is in valid range
+        # Strict posture check:
+        # 0-15 degrees is great, drops sharply after 20, effectively 0 at >40 degrees.
+        pose_score = 1.0 - (max_angle / 40.0)**2
         pose_score = max(0.0, min(1.0, pose_score))
         
         # Apply confidence weighting
@@ -191,7 +177,7 @@ class AttentivenessScorer:
         
         # Minimal penalty for movement (natural behavior)
         if is_moving:
-            pose_score *= 0.97  # Reduced penalty for more realistic scoring
+            pose_score *= 0.97
         
         return pose_score
     
@@ -330,7 +316,7 @@ class AttentivenessScorer:
         else:
             return "Stable"
     
-    def detect_attention_issues(self, scoring_result: Dict[str, Any]) -> List[str]:
+    def detect_attention_issues(self, scoring_result: Dict[str, Any], pose_result: Dict[str, Any] = None) -> List[str]:
         """Detect potential attention issues."""
         issues = []
         
@@ -338,6 +324,12 @@ class AttentivenessScorer:
         gaze_score = scoring_result.get('gaze_score', 0.0)
         pose_score = scoring_result.get('pose_score', 0.0)
         behavioral_score = scoring_result.get('behavioral_score', 0.0)
+        
+        # Check for phone/device usage
+        if pose_result:
+            pitch = pose_result.get('pitch', 0.0)
+            if pitch < -12 or pitch > 15:  # Looking down (or sharply up)
+                issues.append("DEVICE USAGE / LOOKING DOWN")
         
         # Check for low attention score
         if attention_score < 0.3:  # More lenient threshold
@@ -347,8 +339,8 @@ class AttentivenessScorer:
         if gaze_score < 0.2:  # More lenient threshold
             issues.append("Poor gaze focus")
         
-        # Check for pose issues
-        if pose_score < 0.2:  # More lenient threshold
+        # Check for pose issues (only if we didn't already flag device usage)
+        if pose_score < 0.2 and not any("DEVICE USAGE" in i for i in issues):
             issues.append("Head turned away")
         
         # Check for behavioral issues
@@ -358,26 +350,74 @@ class AttentivenessScorer:
         return issues
     
     def save_session_data(self, filepath: Optional[str] = None) -> str:
-        """Save session data to file."""
+        """Save session data to a well-structured JSON file."""
+        # Ensure output directory exists
+        default_dir = "summary_report"
+        os.makedirs(default_dir, exist_ok=True)
+
         if filepath is None:
-            timestamp = time.strftime("%Y%m%d_%H%M%S")
-            filepath = f"session_data_{self.session_id}_{timestamp}.json"
-        
-        session_data = {
-            'session_id': self.session_id,
-            'session_start_time': self.session_start_time,
-            'session_end_time': time.time(),
-            'summary': self.get_session_summary(),
-            'attention_scores': self.attention_scores,
-            'attention_levels': self.attention_levels,
-            'performance_metrics': {
-                'avg_processing_time_ms': np.mean(self.scoring_times) * 1000 if self.scoring_times else 0.0,
-                'total_scoring_operations': len(self.scoring_times)
-            }
+            session_num = 1
+            for existing_file in os.listdir(default_dir):
+                if existing_file.startswith("Session ") and existing_file.endswith(".json"):
+                    try:
+                        parts = existing_file.split(" ")
+                        if len(parts) > 1:
+                            num_part = parts[1].split("_")[0]
+                            num = int(num_part)
+                            if num >= session_num:
+                                session_num = num + 1
+                    except ValueError:
+                        pass
+                        
+            timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+            filename = f"Session {session_num}_{timestamp}.json"
+            filepath = os.path.join(default_dir, filename)
+
+        # Capture final end time once for consistency
+        session_end_time = time.time()
+
+        # Build metadata with both epoch and human-readable timestamps
+        metadata = {
+            "session_id": self.session_id,
+            "started_at": {
+                "epoch": self.session_start_time,
+                "iso": datetime.fromtimestamp(self.session_start_time).isoformat(),
+            },
+            "ended_at": {
+                "epoch": session_end_time,
+                "iso": datetime.fromtimestamp(session_end_time).isoformat(),
+            },
         }
-        
+
+        # High-level summary remains compatible with existing structure
+        summary = self.get_session_summary()
+
+        # Frame-wise data as structured objects instead of parallel arrays
+        frames: List[Dict[str, Any]] = []
+        for idx, score in enumerate(self.attention_scores):
+            level = self.attention_levels[idx] if idx < len(self.attention_levels) else None
+            frames.append(
+                {
+                    "index": idx,
+                    "attention_score": float(score),
+                    "attention_level": level,
+                }
+            )
+
+        performance_metrics = {
+            "avg_processing_time_ms": float(np.mean(self.scoring_times) * 1000) if self.scoring_times else 0.0,
+            "total_scoring_operations": len(self.scoring_times),
+        }
+
+        session_data = {
+            "metadata": metadata,
+            "summary": summary,
+            "frames": frames,
+            "performance": performance_metrics,
+        }
+
         try:
-            with open(filepath, 'w') as f:
+            with open(filepath, "w") as f:
                 json.dump(session_data, f, indent=2)
             logger.info(f"Session data saved to: {filepath}")
             return filepath

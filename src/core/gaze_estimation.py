@@ -16,16 +16,7 @@ import os
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 warnings.filterwarnings('ignore')
 
-# Import MediaPipe (may show protobuf warning but should still work)
-try:
-    import mediapipe as mp
-    MP_AVAILABLE = True
-except Exception as e:
-    MP_AVAILABLE = False
-    # Suppress warning
-    if False:  # Disable warnings
-        logging.warning(f"MediaPipe not available: {e}. Gaze estimation may not work.")
-    mp = None
+from ..utils.mediapipe_solutions import mp_solutions, SOLUTIONS_AVAILABLE as MP_AVAILABLE
 
 # Optional imports
 try:
@@ -55,8 +46,8 @@ class GazeEstimator:
         self.gaze_history = []  # Store recent gaze estimates for smoothing
         
         # Initialize MediaPipe face mesh
-        if MP_AVAILABLE and mp is not None and backend == "mediapipe":
-            self.mp_face_mesh = mp.solutions.face_mesh
+        if MP_AVAILABLE and mp_solutions is not None and backend == "mediapipe":
+            self.mp_face_mesh = mp_solutions.face_mesh
             self.face_mesh = self.mp_face_mesh.FaceMesh(
                 static_image_mode=False,
                 max_num_faces=1,
@@ -311,19 +302,14 @@ class GazeEstimator:
         color = (0, 255, 0) if confidence > 0.7 else (0, 255, 255) if confidence > 0.4 else (0, 0, 255)
         
         # Draw arrow
-        cv2.arrowedLine(result_frame, (center_x, center_y), (arrow_x, arrow_y), color, 2)
-        
-        # Draw confidence text
-        cv2.putText(result_frame, f"Gaze: ({gaze_direction[0]:.2f}, {gaze_direction[1]:.2f})", 
-                   (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
-        cv2.putText(result_frame, f"Confidence: {confidence:.2f}", 
-                   (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
+        cv2.arrowedLine(result_frame, (center_x, center_y), (arrow_x, arrow_y), color, 2, cv2.LINE_AA)
         
         # Draw eye landmarks if available
         left_eye = gaze_result.get('left_eye_landmarks', [])
         right_eye = gaze_result.get('right_eye_landmarks', [])
         
         for landmark in left_eye + right_eye:
-            cv2.circle(result_frame, landmark, 2, (255, 0, 0), -1)
+            cv2.circle(result_frame, landmark, 1, (255, 255, 255), -1)
+            cv2.circle(result_frame, landmark, 3, color, 1, cv2.LINE_AA)
         
         return result_frame 

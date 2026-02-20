@@ -1,8 +1,10 @@
 # Core Computer Vision and Deep Learning
+# dlib / deepface are optional (fallback backends). See requirements-optional.txt
 opencv-python>=4.8.0
-dlib>=19.24.0
-mediapipe>=0.10.0
-deepface>=0.0.79
+# Legacy mp.solutions API; 0.10.31+ removed it — do not upgrade past 0.10.21 without code migration
+mediapipe>=0.10.9,<=0.10.21
+# Match mediapipe wheels; avoid protobuf 6+ unless you use TensorFlow (conflicts with mediapipe metadata)
+protobuf>=4.25.3,<5
 
 # Deep Learning Framework
 torch>=2.0.0
@@ -33,4 +35,5 @@ black>=23.9.0
 flake8>=6.1.0
 
 # Web Server (for testing)
-flask>=2.3.0 
+flask>=2.3.0
+flask-cors>=4.0.0

@@ -16,16 +16,7 @@ import os
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 warnings.filterwarnings('ignore')
 
-# Import MediaPipe (may show protobuf warning but should still work)
-try:
-    import mediapipe as mp
-    MP_AVAILABLE = True
-except Exception as e:
-    MP_AVAILABLE = False
-    # Suppress warning
-    if False:  # Disable warnings
-        logging.warning(f"MediaPipe not available: {e}. Pose estimation may not work.")
-    mp = None
+from ..utils.mediapipe_solutions import mp_solutions, SOLUTIONS_AVAILABLE as MP_AVAILABLE
 
 # Optional imports
 try:
@@ -55,8 +46,8 @@ class PoseEstimator:
         self.pose_history = []  # Store recent pose estimates for smoothing
         
         # Initialize MediaPipe face mesh
-        if MP_AVAILABLE and mp is not None and backend == "mediapipe":
-            self.mp_face_mesh = mp.solutions.face_mesh
+        if MP_AVAILABLE and mp_solutions is not None and backend == "mediapipe":
+            self.mp_face_mesh = mp_solutions.face_mesh
             self.face_mesh = self.mp_face_mesh.FaceMesh(
                 static_image_mode=False,
                 max_num_faces=1,

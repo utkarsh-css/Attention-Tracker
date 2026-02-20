@@ -61,13 +61,16 @@ class CameraWidget(QWidget):
     def update_frame(self, frame: np.ndarray, results: Dict[str, Any]):
         """Update the camera frame and processing results."""
         try:
-            self.current_frame = frame.copy()
+            # Always keep a full-resolution BGR copy for screenshots and display
+            display = frame.copy()
             self.current_results = results
-            
-            # Apply professional visualizations
+
+            # Overlays only when a face is detected; otherwise show raw camera feed
             if results.get('face_detected', False):
-                self.current_frame = self._apply_visualizations(frame, results)
-            
+                display = self._apply_visualizations(display, results)
+
+            self.current_frame = display
+
         except Exception as e:
             logger.error(f"Error updating frame: {e}")
     
@@ -441,40 +444,45 @@ class CameraWidget(QWidget):
         """Update the camera display."""
         try:
             if self.current_frame is not None:
-                # Convert frame to QPixmap
                 pixmap = self._frame_to_pixmap(self.current_frame)
-                
-                # Scale pixmap to fit widget while maintaining aspect ratio
+                if pixmap.isNull():
+                    return
+
+                # Clear rich-text placeholder so pixmap is visible (mixing HTML + pixmap can hide video)
+                self.camera_label.setText("")
+
                 scaled_pixmap = pixmap.scaled(
-                    self.camera_label.size(), 
-                    Qt.KeepAspectRatio, 
-                    Qt.SmoothTransformation
+                    self.camera_label.size(),
+                    Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation,
                 )
-                
-                # Update label
                 self.camera_label.setPixmap(scaled_pixmap)
-                
+
         except Exception as e:
             logger.error(f"Error updating display: {e}")
-    
+
     def _frame_to_pixmap(self, frame: np.ndarray) -> QPixmap:
-        """Convert OpenCV frame to QPixmap."""
+        """Convert OpenCV BGR frame to QPixmap (copies pixel data so Qt does not use freed numpy memory)."""
         try:
-            # Convert BGR to RGB
-            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            
-            # Get frame dimensions
-            height, width, channel = rgb_frame.shape
-            bytes_per_line = 3 * width
-            
-            # Convert to QImage
-            q_image = QImage(rgb_frame.data, width, height, bytes_per_line, QImage.Format_RGB888)
-            
-            # Convert to QPixmap
-            pixmap = QPixmap.fromImage(q_image)
-            
-            return pixmap
-            
+            if frame is None or frame.size == 0:
+                return QPixmap()
+
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            rgb = np.ascontiguousarray(rgb)
+            height, width, _ = rgb.shape
+            bytes_per_line = rgb.strides[0]
+
+            q_image = QImage(
+                rgb.data,
+                width,
+                height,
+                bytes_per_line,
+                QImage.Format_RGB888,
+            )
+            # Deep copy: QImage must not reference numpy buffer after this function returns
+            q_image = q_image.copy()
+            return QPixmap.fromImage(q_image)
+
         except Exception as e:
             logger.error(f"Error converting frame: {e}")
             return QPixmap(800, 600)

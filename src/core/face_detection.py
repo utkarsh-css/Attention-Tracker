@@ -20,25 +20,10 @@ import os
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 warnings.filterwarnings('ignore')
 
-# Import MediaPipe (may show protobuf warning but should still work)
-try:
-    import mediapipe as mp
-    MP_AVAILABLE = True
-except Exception as e:
-    MP_AVAILABLE = False
-    # Suppress warning - use logger at ERROR level
-    if False:  # Disable warnings
-        logging.warning(f"MediaPipe not available: {e}. Using OpenCV only.")
-    mp = None
+from ..utils.mediapipe_solutions import mp_solutions, SOLUTIONS_AVAILABLE as MP_AVAILABLE
 
-# Optional imports
-try:
-    from deepface import DeepFace
-    DEEPFACE_AVAILABLE = True
-except ImportError:
-    DEEPFACE_AVAILABLE = False
-    # Suppress warning
-    pass
+# DeepFace is imported lazily (see _get_deepface) so importing this module does not
+# pull TensorFlow / tf-keras / RetinaFace unless the deepface backend is used.
 
 try:
     import dlib
@@ -51,6 +36,26 @@ except ImportError:
 from ..utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+_deepface_tried = False
+_deepface_cls = None  # type: ignore
+
+
+def _get_deepface():
+    """Load DeepFace only when needed (avoids heavy TF stack at import time)."""
+    global _deepface_tried, _deepface_cls
+    if _deepface_tried:
+        return _deepface_cls
+    _deepface_tried = True
+    try:
+        from deepface import DeepFace as _DF
+
+        _deepface_cls = _DF
+        return _deepface_cls
+    except Exception as e:
+        logger.warning(f"DeepFace not available: {e}")
+        _deepface_cls = None
+        return None
 
 
 class FaceDetector:
@@ -70,9 +75,9 @@ class FaceDetector:
         self.next_face_id = 0
         
         # Initialize MediaPipe
-        if MP_AVAILABLE and mp is not None and backend == "mediapipe":
-            self.mp_face_detection = mp.solutions.face_detection
-            self.mp_drawing = mp.solutions.drawing_utils
+        if MP_AVAILABLE and mp_solutions is not None and backend == "mediapipe":
+            self.mp_face_detection = mp_solutions.face_detection
+            self.mp_drawing = mp_solutions.drawing_utils
             self.face_detection = self.mp_face_detection.FaceDetection(
                 model_selection=1,  # 0 for short-range, 1 for full-range
                 min_detection_confidence=confidence_threshold
@@ -101,8 +106,12 @@ class FaceDetector:
         """
         if self.backend == "mediapipe":
             return self._detect_mediapipe(frame)
-        elif self.backend == "deepface" and DEEPFACE_AVAILABLE:
-            return self._detect_deepface(frame)
+        elif self.backend == "deepface":
+            df = _get_deepface()
+            if df is not None:
+                return self._detect_deepface(frame, df)
+            logger.warning("DeepFace backend requested but not available; using MediaPipe")
+            return self._detect_mediapipe(frame)
         elif self.backend == "opencv":
             return self._detect_opencv(frame)
         elif self.backend == "dlib" and DLIB_AVAILABLE:
@@ -143,7 +152,7 @@ class FaceDetector:
         
         return faces
     
-    def _detect_deepface(self, frame: np.ndarray) -> List[Dict[str, Any]]:
+    def _detect_deepface(self, frame: np.ndarray, DeepFace) -> List[Dict[str, Any]]:
         """Detect faces using DeepFace."""
         try:
             results = DeepFace.extract_faces(
@@ -317,20 +326,52 @@ class FaceDetector:
             
             x, y, w, h = bbox
             
-            # Draw bounding box
-            color = (0, 255, 0) if confidence > 0.8 else (0, 255, 255)
-            cv2.rectangle(result_frame, (x, y), (x + w, y + h), color, 2)
+            # Cyber/HUD Theme
+            color = (255, 255, 0) if confidence > 0.8 else (0, 165, 255)  # Cyan (BGR) for good, Orange for low
             
-            # Draw confidence and track ID
-            label = f"Face {track_id}" if track_id is not None else "Face"
-            label += f" ({confidence:.2f})"
-            cv2.putText(result_frame, label, (x, y - 10), 
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+            # Draw glowing corner brackets
+            length = int(w * 0.2)
+            thickness = 2
             
-            # Draw landmarks if available
+            # Top-left corner
+            cv2.line(result_frame, (x, y), (x + length, y), color, thickness, cv2.LINE_AA)
+            cv2.line(result_frame, (x, y), (x, y + length), color, thickness, cv2.LINE_AA)
+            # Top-right corner
+            cv2.line(result_frame, (x + w, y), (x + w - length, y), color, thickness, cv2.LINE_AA)
+            cv2.line(result_frame, (x + w, y), (x + w, y + length), color, thickness, cv2.LINE_AA)
+            # Bottom-left corner
+            cv2.line(result_frame, (x, y + h), (x + length, y + h), color, thickness, cv2.LINE_AA)
+            cv2.line(result_frame, (x, y + h), (x, y + h - length), color, thickness, cv2.LINE_AA)
+            # Bottom-right corner
+            cv2.line(result_frame, (x + w, y + h), (x + w - length, y + h), color, thickness, cv2.LINE_AA)
+            cv2.line(result_frame, (x + w, y + h), (x + w, y + h - length), color, thickness, cv2.LINE_AA)
+            
+            # Add subtle crosshair
+            cx, cy = x + w // 2, y + h // 2
+            cv2.line(result_frame, (cx - 10, cy), (cx + 10, cy), (0, 200, 0), 1, cv2.LINE_AA)
+            cv2.line(result_frame, (cx, cy - 10), (cx, cy + 10), (0, 200, 0), 1, cv2.LINE_AA)
+            
+            # Draw ID & confidence label with a semi-transparent background
+            label = f"SUBJECT {track_id}" if track_id is not None else "SUBJECT"
+            label += f" [{confidence:.2f}]"
+            
+            font = cv2.FONT_HERSHEY_DUPLEX
+            font_scale = 0.5
+            (text_w, text_h), _ = cv2.getTextSize(label, font, font_scale, 1)
+            
+            # Background rectangle for text
+            overlay = result_frame.copy()
+            cv2.rectangle(overlay, (x, y - text_h - 12), (x + text_w + 10, y - 2), (20, 20, 25), -1)
+            cv2.addWeighted(overlay, 0.7, result_frame, 0.3, 0, result_frame)
+            
+            # Draw text
+            cv2.putText(result_frame, label, (x + 5, y - 7), font, font_scale, color, 1, cv2.LINE_AA)
+            
+            # Draw landmarks as futuristic dots
             landmarks = face.get('landmarks', {})
             for landmark_name, (lx, ly) in landmarks.items():
-                cv2.circle(result_frame, (lx, ly), 3, (255, 0, 0), -1)
+                cv2.circle(result_frame, (lx, ly), 2, (255, 255, 255), -1)
+                cv2.circle(result_frame, (lx, ly), 4, color, 1, cv2.LINE_AA)
         
         return result_frame
     

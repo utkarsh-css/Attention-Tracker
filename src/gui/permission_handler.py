@@ -31,8 +31,14 @@ class PermissionHandler(QObject):
             # Check if camera is accessible
             import cv2
             
-            # Try to open camera
-            cap = cv2.VideoCapture(0)
+            # Try to open camera (match GUI/CLI: DirectShow on Windows)
+            if platform.system() == "Windows":
+                try:
+                    cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+                except Exception:
+                    cap = cv2.VideoCapture(0)
+            else:
+                cap = cv2.VideoCapture(0)
             if cap.isOpened():
                 cap.release()
                 self.camera_permission_granted = True
@@ -327,7 +333,13 @@ def _check_windows_permissions() -> Dict[str, bool]:
         # Windows typically doesn't require explicit camera permissions
         # but we should check if camera is accessible
         import cv2
-        cap = cv2.VideoCapture(0)
+        if platform.system() == "Windows":
+            try:
+                cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+            except Exception:
+                cap = cv2.VideoCapture(0)
+        else:
+            cap = cv2.VideoCapture(0)
         camera_available = cap.isOpened()
         cap.release()
         

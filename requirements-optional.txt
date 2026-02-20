@@ -1,0 +1,12 @@
+# Optional dependencies (not required for MediaPipe + OpenCV + Flask flows)
+#
+# dlib — on Windows, pip must BUILD from source unless a matching wheel exists.
+# Install "Visual Studio Build Tools" with the "Desktop development with C++" workload,
+# OR use a pre-built wheel from a trusted source for your Python version, then:
+#   pip install dlib
+#
+dlib>=19.24.0
+
+# deepface — only if you use backend="deepface". Pulls TensorFlow; with TF 2.16+ you may need:
+#   pip install tf-keras
+deepface>=0.0.79

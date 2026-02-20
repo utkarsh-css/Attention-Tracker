@@ -4,6 +4,7 @@ Modern Professional GUI for Attentiveness Detection System
 
 import sys
 import os
+import platform
 import time
 import threading
 from typing import Optional, Dict, Any
@@ -54,15 +55,26 @@ class ProcessingThread(QThread):
     def initialize_components(self):
         """Initialize all processing components."""
         try:
-            # Initialize camera
-            self.video_capture = cv2.VideoCapture(self.camera_index)
+            # Windows: DirectShow is more reliable than the default MSMF backend (matches CLI main.py)
+            if platform.system() == "Windows":
+                try:
+                    self.video_capture = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
+                except Exception:
+                    self.video_capture = cv2.VideoCapture(self.camera_index)
+            else:
+                self.video_capture = cv2.VideoCapture(self.camera_index)
+
             if not self.video_capture.isOpened():
                 self.error_occurred.emit(f"Could not open camera {self.camera_index}")
                 return False
-            
+
             self.video_capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
             self.video_capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
             self.video_capture.set(cv2.CAP_PROP_FPS, self.fps)
+
+            # Discard a few startup frames (often black or stale on some drivers)
+            for _ in range(5):
+                self.video_capture.read()
             
             # Initialize components
             self.face_detector = FaceDetector(backend=self.backend)
@@ -108,8 +120,9 @@ class ProcessingThread(QThread):
                 fps = frame_count / elapsed if elapsed > 0 else 0
                 results['fps'] = fps
                 
-                # Emit results
-                self.frame_processed.emit(frame, results)
+                # Emit a copy: `frame` is reused every loop iteration; queued GUI slots
+                # would otherwise read stale or corrupted buffer data.
+                self.frame_processed.emit(frame.copy(), results)
                 
                 # Update status
                 status = {
