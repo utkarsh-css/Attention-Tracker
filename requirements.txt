@@ -2,7 +2,7 @@
 # dlib / deepface are optional (fallback backends). See requirements-optional.txt
 opencv-python>=4.8.0
 # Legacy mp.solutions API; 0.10.31+ removed it — do not upgrade past 0.10.21 without code migration
-mediapipe>=0.10.9,<=0.10.21
+mediapipe>=0.10.30,<0.11.0
 # Match mediapipe wheels; avoid protobuf 6+ unless you use TensorFlow (conflicts with mediapipe metadata)
 protobuf>=4.25.3,<5
 
@@ -34,6 +34,6 @@ pytest>=7.4.0
 black>=23.9.0
 flake8>=6.1.0
 
-# Web Server (for testing)
+# Web Server 
 flask>=2.3.0
 flask-cors>=4.0.0

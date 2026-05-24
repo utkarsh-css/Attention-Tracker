@@ -1,0 +1,357 @@
+'''CODE:
+/**
+* Main Entry Point
+* -------
+* CLI launcher: argument parsing, component init, and frame pipeline.
+*/
+import os
+import warnings
+import logging
+import math
+
+# Suppress warnings unless verbose mode
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+warnings.filterwarnings('ignore')
+
+import cv2
+import numpy as np
+import time
+import argparse
+import sys
+from typing import Optional
+
+from src.core.face_detection import FaceDetector
+from src.core.gaze_estimation import GazeEstimator
+from src.core.pose_estimation import PoseEstimator
+from src.core.behavioral_cues import BehavioralCuesDetector
+from src.core.multimodal_fusion import MultimodalFusion
+from src.core.attentiveness_scoring import AttentivenessScorer
+
+def draw_multiple_faces_alert(frame: np.ndarray) -> np.ndarray:
+    """Draw a beautiful, highly visible alert when multiple faces are detected."""
+    import time
+    h, w = frame.shape[:2]
+    
+    # Create an overlay for transparency
+    overlay = frame.copy()
+    
+    # Add a pulsating effect using the current time
+    pulse = (math.sin(time.time() * 6) + 1) / 2 # ranges from 0 to 1
+    
+    # Red background with pulsating opacity
+    alpha = 0.6 + (0.25 * pulse)
+    
+    box_w = 480
+    box_h = 120
+    x = (w - box_w) // 2
+    y = (h - box_h) // 2
+    
+    # Draw dark red rectangle
+    cv2.rectangle(overlay, (x, y), (x + box_w, y + box_h), (0, 0, 150), -1)
+    
+    # Add border pulsating
+    border_color = (0, 50 + int(205 * pulse), 255) # BGR
+    cv2.rectangle(overlay, (x, y), (x + box_w, y + box_h), border_color, 4)
+    
+    # Blend overlay with original frame
+    cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0, frame)
+    
+    # Add alert text
+    alert_text = "MORE THAN TWO FACES DETECTED!"
+    font = cv2.FONT_HERSHEY_DUPLEX
+    font_scale = 0.7
+    font_thickness = 2
+    (text_w, text_h), _ = cv2.getTextSize(alert_text, font, font_scale, font_thickness)
+    
+    text_x = x + (box_w - text_w) // 2
+    text_y = y + (box_h // 2) - 5
+    
+    # Text shadow
+    cv2.putText(frame, alert_text, (text_x + 2, text_y + 2), font, font_scale, (0, 0, 0), font_thickness)
+    cv2.putText(frame, alert_text, (text_x, text_y), font, font_scale, (255, 255, 255), font_thickness)
+    
+    # Subtext
+    subtext = "SECURITY ALERT - NO SCOPE OF ERROR"
+    subfont_scale = 0.5
+    (sub_w, sub_h), _ = cv2.getTextSize(subtext, cv2.FONT_HERSHEY_SIMPLEX, subfont_scale, 1)
+    sub_x = x + (box_w - sub_w) // 2
+    sub_y = text_y + 35
+    
+    cv2.putText(frame, subtext, (sub_x + 1, sub_y + 1), cv2.FONT_HERSHEY_SIMPLEX, subfont_scale, (0, 0, 0), 1)
+    cv2.putText(frame, subtext, (sub_x, sub_y), cv2.FONT_HERSHEY_SIMPLEX, subfont_scale, (150, 150, 255), 1)
+    
+    return frame
+
+def parse_arguments():
+    """Parse command line arguments."""
+    parser = argparse.ArgumentParser(description="Real-time User Attentiveness Detection System")
+    
+    parser.add_argument("--camera", "-c", type=int, default=0,
+                       help="Camera device index (default: 0)")
+    parser.add_argument("--width", "-w", type=int, default=1280,
+                       help="Frame width (default: 1280)")
+    parser.add_argument("--height", type=int, default=720,
+                       help="Frame height (default: 720)")
+    parser.add_argument("--fps", "-f", type=int, default=30,
+                       help="Target FPS (default: 30)")
+    parser.add_argument("--backend", "-b", type=str, default="mediapipe",
+                       choices=["mediapipe", "opencv"],
+                       help="Face detection backend (default: mediapipe)")
+    parser.add_argument("--fusion", type=str, default="weighted_sum",
+                       choices=["weighted_sum", "attention", "ensemble"],
+                       help="Fusion strategy (default: weighted_sum)")
+    parser.add_argument("--output", "-o", type=str, default="",
+                       help="Output video file path (optional)")
+    parser.add_argument("--session-id", type=str, default="",
+                       help="Session ID for tracking (optional)")
+    parser.add_argument("--verbose", "-v", action="store_true",
+                       help="Enable verbose output")
+    parser.add_argument("--no-display", action="store_true",
+                       help="Disable video display (headless mode)")
+    parser.add_argument("--gui", "-g", action="store_true",
+                       help="Launch GUI interface instead of CLI")
+    
+    return parser.parse_args()
+
+/**
+* Main Processing Pipeline
+* -------
+* Initializes detectors, camera capture, and per-frame attentiveness scoring.
+*/
+def initialize_components(backend: str, fusion_strategy: str, session_id: Optional[str] = None):
+    """Initialize all system components."""
+    print("Initializing attentiveness detection system...")
+    
+    try:
+        # Initialize core components
+        face_detector = FaceDetector(backend=backend)
+        gaze_estimator = GazeEstimator(backend=backend)
+        pose_estimator = PoseEstimator(backend=backend)
+        behavioral_detector = BehavioralCuesDetector()
+        fusion = MultimodalFusion(fusion_strategy=fusion_strategy)
+        scorer = AttentivenessScorer(session_id=session_id)
+
+        print("[OK] All components initialized successfully")
+        return face_detector, gaze_estimator, pose_estimator, behavioral_detector, fusion, scorer
+
+    except Exception as e:
+        # Return explicit tuple of Nones so the caller can detect failure without raising here
+        print(f"[ERROR] Error initializing components: {e}")
+        return None, None, None, None, None, None
+
+def initialize_camera(camera_index: int, width: int, height: int, fps: int):
+    """Initialize camera capture (reverted to original simple behavior)."""
+    print(f"Initializing camera (device: {camera_index})...")
+    import platform
+
+    # On Windows prefer DirectShow backend which is often more reliable
+    if platform.system() == "Windows":
+        try:
+            cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
+        except Exception:
+            cap = cv2.VideoCapture(camera_index)
+    else:
+        cap = cv2.VideoCapture(camera_index)
+
+    if not cap.isOpened():
+        print(f"[ERROR] Could not open camera {camera_index}")
+        return None
+
+    # Set camera properties
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, fps)
+
+    # Verify settings
+    actual_width = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+    actual_height = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+    actual_fps = cap.get(cv2.CAP_PROP_FPS)
+
+    print(f"[OK] Camera initialized: {actual_width:.0f}x{actual_height:.0f} @ {actual_fps:.1f} FPS")
+    return cap
+
+def process_frame(frame: np.ndarray, components: tuple) -> tuple:
+    """Process a single frame through all components."""
+    face_detector, gaze_estimator, pose_estimator, behavioral_detector, fusion, scorer = components
+    
+    # Detect faces
+    faces = face_detector.detect_faces(frame)
+    
+    if not faces:
+        return frame, faces, None, None, None, None, None
+    
+    # Log face detection (only occasionally to avoid spam)
+    import random
+    if random.random() < 0.01:  # 1% of frames
+        print(f"[INFO] Detected {len(faces)} face(s)")
+    
+    # Get the largest face
+    largest_face = face_detector.get_largest_face(faces)
+    if not largest_face:
+        return frame, faces, None, None, None, None, None
+    
+    bbox = largest_face['bbox']
+    
+    # Estimate gaze
+    gaze_result = gaze_estimator.estimate_gaze(frame, bbox)
+    
+    # Estimate pose
+    pose_result = pose_estimator.estimate_pose(frame, bbox)
+    
+    # Detect behavioral cues
+    behavioral_result = behavioral_detector.detect_cues(frame, {
+        'landmarks': largest_face.get('landmarks', [])
+    })
+    
+    # Fuse features
+    fusion_result = fusion.fuse_features(gaze_result, pose_result, behavioral_result)
+    
+    # Calculate final attention score
+    scoring_result = scorer.calculate_attention_score(gaze_result, pose_result, behavioral_result)
+    
+    return frame, faces, gaze_result, pose_result, behavioral_result, fusion_result, scoring_result
+
+/**
+* Demo Application
+* -------
+* Real-time demo wiring face, gaze, pose, fusion, and scoring modules.
+*/
+#!/usr/bin/env python3
+"""
+Enhanced demo of the attentiveness detection system.
+Shows real-time face detection, gaze estimation, pose estimation, and behavioral analysis
+with more realistic attention thresholds for natural human movement.
+"""
+
+import cv2
+import numpy as np
+import time
+from src.core.face_detection import FaceDetector
+from src.core.gaze_estimation import GazeEstimator
+from src.core.pose_estimation import PoseEstimator
+from src.core.behavioral_cues import BehavioralCuesDetector
+from src.core.multimodal_fusion import MultimodalFusion
+from src.core.attentiveness_scoring import AttentivenessScorer
+
+def main():
+    """Run the enhanced attentiveness detection demo."""
+    print("Starting Enhanced Attentiveness Detection Demo...")
+    print("Press 'q' to quit, 's' to save screenshot, 'r' to reset session")
+    
+    # Initialize all components
+    face_detector = FaceDetector(backend="mediapipe")
+    gaze_estimator = GazeEstimator(backend="mediapipe")
+    pose_estimator = PoseEstimator(backend="mediapipe")
+    behavioral_detector = BehavioralCuesDetector()
+    fusion = MultimodalFusion(fusion_strategy="weighted_sum")
+    scorer = AttentivenessScorer()
+    
+    # Initialize camera
+    cap = cv2.VideoCapture(0)
+    if not cap.isOpened():
+        print("Error: Could not open camera")
+        return
+    
+    # Set camera properties
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    cap.set(cv2.CAP_PROP_FPS, 30)
+    
+    frame_count = 0
+    start_time = time.time()
+    
+    try:
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                print("Error: Could not read frame")
+                break
+            
+            # Process frame
+            processed_frame = frame.copy()
+            
+            # Detect faces
+            faces = face_detector.detect_faces(frame)
+            
+            if faces:
+                # Get the largest face
+                largest_face = face_detector.get_largest_face(faces)
+                if largest_face:
+                    bbox = largest_face['bbox']
+                    
+                    # Estimate gaze
+                    gaze_result = gaze_estimator.estimate_gaze(frame, bbox)
+                    
+                    # Estimate pose
+                    pose_result = pose_estimator.estimate_pose(frame, bbox)
+                    
+                    # Detect behavioral cues
+                    behavioral_result = behavioral_detector.detect_cues(frame, {
+                        'landmarks': largest_face.get('landmarks', [])
+                    })
+                    
+                    # Fuse features
+                    fusion_result = fusion.fuse_features(gaze_result, pose_result, behavioral_result)
+                    
+                    # Calculate final attention score
+                    scoring_result = scorer.calculate_attention_score(gaze_result, pose_result, behavioral_result)
+                    
+                    # Draw visualizations
+                    processed_frame = face_detector.draw_faces(processed_frame, faces)
+                    processed_frame = gaze_estimator.draw_gaze_visualization(processed_frame, gaze_result)
+                    processed_frame = pose_estimator.draw_pose_visualization(processed_frame, pose_result)
+                    
+                    # Draw comprehensive attention metrics
+                    draw_comprehensive_metrics(processed_frame, gaze_result, pose_result, 
+                                           behavioral_result, fusion_result, scoring_result)
+
+/**
+* GUI Launcher
+* ------
+* Starts the PySide6 desktop interface for live monitoring.
+*/
+#!/usr/bin/env python3
+"""
+GUI launcher for the attentiveness detection system.
+Uses the modern professional GUI.
+"""
+
+import sys
+import os
+import warnings
+import logging
+
+# Suppress all warnings at startup
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+warnings.filterwarnings('ignore')
+logging.getLogger().setLevel(logging.ERROR)
+
+from src.gui.main_window import run_gui
+
+def main():
+    """Main function."""
+    run_gui()
+
+if __name__ == "__main__":
+    main()
+
+/**
+* GUI Processing Thread
+* --------------
+* Background thread: camera capture and multimodal attentiveness pipeline.
+*/
+class ProcessingThread(QThread):
+    """Thread for processing video frames."""
+    
+    frame_processed = Signal(np.ndarray, dict)
+    status_updated = Signal(dict)
+    error_occurred = Signal(str)
+    
+    def __init__(self, camera_index=0, width=640, height=480, fps=30, backend="mediapipe"):
+        super().__init__()
+        self.is_running = False
+        self.camera_index = camera_index
+        self.width = width
+        self.height = height
+        self.fps = fps
+'''

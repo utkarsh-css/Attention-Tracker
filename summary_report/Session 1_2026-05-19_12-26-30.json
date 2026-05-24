@@ -1,0 +1,32 @@
+{
+  "metadata": {
+    "session_id": "session_1779173778",
+    "started_at": {
+      "epoch": 1779173778.4629395,
+      "iso": "2026-05-19T12:26:18.462940"
+    },
+    "ended_at": {
+      "epoch": 1779173790.392422,
+      "iso": "2026-05-19T12:26:30.392422"
+    }
+  },
+  "summary": {
+    "session_id": "session_1779173778",
+    "session_duration": 0.0,
+    "total_frames": 0,
+    "avg_attention_score": 0.0,
+    "focus_percentage": 0.0,
+    "attention_distribution": {
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "very_low": 0
+    },
+    "avg_processing_time_ms": 0.0
+  },
+  "frames": [],
+  "performance": {
+    "avg_processing_time_ms": 0.0,
+    "total_scoring_operations": 0
+  }
+}
